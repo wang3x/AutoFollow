@@ -8,12 +8,14 @@ namespace AutoFollow.IPC;
 public sealed class IPCService : IDisposable
 {
     public VnavmeshIPC Vnavmesh { get; }
+    public NavexIPC Navex { get; }
     public CommandLoopController LoopController { get; }
 
     public IPCService(IDalamudPluginInterface pi, ICommandManager commandManager, DebugLog debugLog,
         Func<Vector3?> getPlayerPos, IFramework? framework = null)
     {
         Vnavmesh = new VnavmeshIPC(pi, debugLog, getPlayerPos, framework);
+        Navex = new NavexIPC(pi, debugLog, framework);
         LoopController = new CommandLoopController(commandManager);
     }
 
@@ -27,5 +29,5 @@ public sealed class IPCService : IDisposable
 
     public bool PauseLoop() => LoopController.SendPause();
     public bool ResumeLoop() => LoopController.SendResume();
-    public void Dispose() { Vnavmesh.Dispose(); }
+    public void Dispose() { Navex.Dispose(); Vnavmesh.Dispose(); }
 }

@@ -18,6 +18,7 @@ public sealed class PluginStatusChecker
     /// <summary>已知的内置名称列表（InternalName 匹配）</summary>
     private static readonly Dictionary<string, (string DisplayName, PluginKind Kind)> KnownPlugins = new()
     {
+        ["Navex"] = ("Navex", PluginKind.Pathfinding),
         ["vnavmesh"] = ("vnavmesh", PluginKind.Pathfinding),
         ["BossMod"] = ("BossMod", PluginKind.Combat),
         ["BossModReborn"] = ("BossModReborn", PluginKind.Combat),

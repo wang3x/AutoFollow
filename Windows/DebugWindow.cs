@@ -649,7 +649,7 @@ public sealed class DebugWindow
 
         if (ImGui.CollapsingHeader("插件自动做的事（核心机制）"))
         {
-            ImGui.TextWrapped("跟随中目标走远 → 暂停循环插件 → vnavmesh 寻路追过去");
+            ImGui.TextWrapped("跟随中目标走远 → 暂停循环插件 → 寻路插件（Navex / vnavmesh）追过去");
             ImGui.TextWrapped("接近目标进入战斗区 → 暂停跟随，恢复循环插件 → BossMod 接管");
             ImGui.TextWrapped("脱战 → 恢复跟随，暂停循环插件 → 继续跟人");
             ImGui.Spacing();
@@ -660,7 +660,7 @@ public sealed class DebugWindow
 
         if (ImGui.CollapsingHeader("常见问题"))
         {
-            ImGui.BulletText("跟了不走？检查 vnavmesh 是否启用、NavMesh 是否已加载，查看指令日志");
+            ImGui.BulletText("跟了不走？检查寻路插件（Navex / vnavmesh）是否启用、导航数据是否已加载，查看指令日志");
             ImGui.BulletText("循环不自动停？默认支持 RSR，AEAssist 请在设置页填暂停命令 /aestop，恢复留空");
             ImGui.BulletText("换目标？/ft <新名字> 或 /ft 清除目标后重新选");
             ImGui.BulletText("提示 >30y？暂停恢复时目标必须在 30y 内，靠近后再试");
@@ -672,7 +672,7 @@ public sealed class DebugWindow
             ImGui.TextWrapped("MiniWindow 默认折叠，展开后显示旗标坐标和三个按钮：");
             ImGui.BulletText("步行至flag — 地面寻路走到旗标位置");
             ImGui.BulletText("飞行至flag — 自动上坐骑（陆行鸟）后飞行到旗标，上坐骑失败自动改步行");
-            ImGui.BulletText("停止移动 — 停止 vnavmesh 移动");
+            ImGui.BulletText("停止移动 — 停止寻路移动");
             ImGui.Spacing();
             ImGui.TextWrapped("📡 跨区域自动传送：如果旗标在当前区域以外，插件会自动找到最近的水晶传送过去，到达后上坐骑飞往旗标。");
         }

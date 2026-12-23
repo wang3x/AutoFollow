@@ -274,17 +274,27 @@ public sealed class FollowEngine : IDisposable
                 // 判定用的是实际生效的 Boss 锚点（坦克正在打的那只），而不是"场上有没有 Boss"。
                 // 两者语义不同：IsBossTarget() 只看 40y 内有没有任意 Boss 级敌人，
                 // 而 GetBossAnchor() 才是「当前这场战斗是不是 Boss 战」——停步判定也用的是它，必须保持一致。
+                // 「不恢复」是本轮持续状态，只在刚进入时记一条，否则扫描段每秒都会写一次
                 if (GetBossAnchor() != null)
                 {
-                    _debugLog.Log("state", $"Boss战进行中，距离>{resumeRange}y也不恢复跟随");
+                    if (!_bossHoldNotified)
+                    {
+                        _bossHoldNotified = true;
+                        _debugLog.Log("state", $"Boss战进行中，距离>{resumeRange}y也不恢复跟随");
+                    }
                 }
                 else if (IsBossTarget())
                 {
                     // 兜底：坦克暂时丢了目标（切目标/读条），但场上确实有 Boss，同样不恢复
-                    _debugLog.Log("state", $"场上仍有Boss（坦克暂未锁定），距离>{resumeRange}y也不恢复跟随");
+                    if (!_bossHoldNotified)
+                    {
+                        _bossHoldNotified = true;
+                        _debugLog.Log("state", $"场上仍有Boss（坦克暂未锁定），距离>{resumeRange}y也不恢复跟随");
+                    }
                 }
                 else
                 {
+                    _bossHoldNotified = false;   // 恢复后复位，下次再进 Boss 战才重新提示
                     Log.Print($"[强效跟随] 距离>{resumeRange}y，恢复跟随");
                     _debugLog.Log("state", $"恢复跟随 距离>{resumeRange}y（战斗={_conditionManager.InCombat}）");
                     ResumeFollow();
@@ -392,12 +402,22 @@ public sealed class FollowEngine : IDisposable
         var threshold = (ulong)playerMaxHp * multiplier;   // ulong 防溢出
 
         var isBoss = maxHp > threshold;
-        if (isBoss)
+
+        // 同一只怪只记一次，避免 IsBossLike 被每帧高频调用时刷屏。
+        // 判定结果翻转（该怪死亡/不再是 Boss）后允许重新记录。
+        var objId = obj.GameObjectId;
+        if (isBoss && objId != _lastBossLoggedId)
         {
+            _lastBossLoggedId = objId;
             // 留痕便于实机核对：进低级副本时这里的 playerMaxHp 应是同步后的低值
             _debugLog.Log("boss",
                 $"Boss判定 Lv{level} 敌HP{maxHp} > 玩家HP{playerMaxHp}×{multiplier}={threshold}");
         }
+        else if (!isBoss && objId == _lastBossLoggedId && objId != 0)
+        {
+            _lastBossLoggedId = 0;
+        }
+
         return isBoss;
     }
 
@@ -431,6 +451,12 @@ public sealed class FollowEngine : IDisposable
     private bool _bossEngageNotified;
     private DateTime _lastBossNoticeTime = DateTime.MinValue;
     private const double BossNoticeCooldownSeconds = 10;
+
+    // ── 日志降噪 ──
+    /// <summary>上一次写过「Boss判定」日志的对象 ID（同一只 Boss 只记一次，避免每帧刷屏）</summary>
+    private ulong _lastBossLoggedId;
+    /// <summary>是否已提示过「Boss 战中不恢复跟随」（只在进入该状态时记一次，恢复后复位）</summary>
+    private bool _bossHoldNotified;
 
     /// <summary>
     /// 解析「Boss 战斗锚点」：仅当跟随目标（坦克）正在与一只 Boss 交战时返回该 Boss。
@@ -1032,6 +1058,8 @@ public sealed class FollowEngine : IDisposable
         _conditionManager.ManualResume();
         IsEmergencyStopped = false;
         _bossEngageNotified = false;    // 顺手复位「进入Boss战」提示标记
+        _bossHoldNotified = false;      // 复位「Boss战不恢复」提示标记
+        _lastBossLoggedId = 0;          // 允许下次重新记录 Boss 判定
         _combatEndTime = DateTime.MinValue;  // 清战斗结束时间戳，避免复位后残留的脱战判定
         _wasInCombat = false;
 

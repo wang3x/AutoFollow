@@ -1,13 +1,13 @@
 # 强效跟随 AutoFollow
 
-基于 **vnavmesh** 的 FF14 自动跟随插件。  
+基于 **Navex / vnavmesh** 的 FF14 自动跟随插件（优先 Navex，未安装时自动回退 vnavmesh）。  
 设定目标 → 自动追上 → 靠近后停跟并恢复输出 → 走远后继续追。
 
 ---
 
 ## 安装
 
-1. **装 vnavmesh**（必需）：卫月 → 第三方仓库 → `https://puni.sh/api/repository/veyn` → 安装  
+1. **装寻路插件**（二选一）：**Navex**（优先，支持新版国服，`/nx`）或 **vnavmesh**（卫月 → 第三方仓库 → `https://puni.sh/api/repository/veyn`）  
 2. **装本插件**：将 `成品` 内 `AutoFollow.dll` + `AutoFollow.json` + `ImGui.NET.dll` 放到任意目录 → 卫月 → 插件 → 本地插件 → 添加 DLL  
 
 编译 Release 后也会自动复制到仓库内 `成品/` 目录。
@@ -29,9 +29,9 @@ F8            → 完全初始化（一键复位到刚加载状态，可改绑�
 - **暂停** — 紧急停止（不自动恢复）  
 - **继续** — 优先智能跟随；否则直接恢复旧目标（无距离限制）  
 - **▼/▲** — 玩家/旗标坐标；步行至flag（自动上坐骑）/ 飞行至flag / 停止移动
-- **步行至flag** — **先 `/vnav moveflag` 动起来，再在移动中上坐骑**（坐骑读条允许移动，不等）；**跨区自动传送，落地后步行前往**
-- **飞行至flag** — 上陆行鸟并等就绪（5s 超时回退步行）后 `/vnav flyflag`；**跨区自动传送，落地后飞行前往**
-- **跨图注意** — 过图后 NavMesh 需重建，插件会先等寻路数据就绪再发移动指令（上限 30s），避免"上马了但人不动"
+- **步行至flag** — **先 moveflag（Navex 为 `/nx move flag ground`）动起来，再在移动中上坐骑**（坐骑读条允许移动，不等）；**跨区自动传送，落地后步行前往**
+- **飞行至flag** — 上陆行鸟并等就绪（5s 超时回退步行）后 flyflag（Navex 为 `/nx move flag flight`）；**跨区自动传送，落地后飞行前往**
+- **跨图注意** — 过图后导航数据需重建，插件会先等寻路数据就绪再发移动指令（上限 30s），避免"上马了但人不动"
 - 主窗口「坐标」页的同名按钮与迷你窗**行为完全一致**（共用 `Plugin.MoveToFlag`）
 - **右键** — 打开主窗口 / 状态报告 / 紧急停止 / 30y 内队友 / 关闭窗口  
 - **信息行** — 目标名固定 4 字宽（超宽截断+悬停全称）；引擎状态单字缩写（战/停/急/丢/黑/完/图/死），悬停显示完整原因  
@@ -42,7 +42,7 @@ F8            → 完全初始化（一键复位到刚加载状态，可改绑�
 
 | 场景 | 行为 |
 |------|------|
-| 目标走远 | 暂停循环输出 → vnavmesh 寻路追赶（A 方案：实时坐标替换路径起点，兼容国服特供版 VNA） |
+| 目标走远 | 暂停循环输出 → 寻路追赶（优先 Navex `Move.To`，回退 vnavmesh；A 方案：实时坐标替换路径起点，兼容国服特供版 VNA） |
 | **战斗中**：距目标 ≤10y | 停移动 → **恢复**循环输出 → 进入 Combat 态 |
 | **非战斗**：距目标 ≤5y | 同上（纯防贴脸；两值均可在设置页调整） |
 | **Boss 战**（坦克正在打 Boss） | 改按**离 Boss 目标圈外沿**停步（近战 2y / 远程 10y，按当前职能自动取），不再贴到坦克身边；小怪完全不受影响 |
@@ -113,7 +113,7 @@ Plugin (入口)
 ├── CustomCommandManager (/ff /ftar /fst 等命令)
 ├── FollowEngine (核心跟随引擎)
 │   ├── IPCService → LoopController (暂停/恢复自动输出插件)
-│   ├── VnavmeshFollow → VnavmeshIPC (寻路)
+│   ├── VnavmeshFollow → NavexIPC / VnavmeshIPC (寻路，优先 Navex，回退 vnavmesh)
 │   ├── ConditionManager (战斗/坐骑/死亡状态检测)
 │   └── SprintController (疾跑/坐骑控制)
 ├── MiniWindow (迷你窗口：三态按钮 + 旗标折叠区)
@@ -124,7 +124,7 @@ Plugin (入口)
 
 ## 常见问题
 
-**跟了不走？** 检查 vnavmesh 与 NavMesh；看 `/fdbg` → 指令日志是否有 move。
+**跟了不走？** 检查寻路插件（Navex / vnavmesh）是否启用、导航数据是否已加载；看 `/fdbg` → 指令日志是否有 move / IPC。
 
 **循环不自动停/开？** 默认 RSR。AEAssist：暂停填 `/aestop`，恢复留空。
 
@@ -134,6 +134,6 @@ Plugin (入口)
 
 **迷你窗没了？** 卫月插件列表打开显示，或 `/fdbg`。
 
-**步行/飞行至flag 无效？** 需 vnavmesh；跨区需已开对应水晶（未开通会提示"旗标所在区域未开通传送点"）；传送超时 20s；飞行需坐骑就绪，失败 5s 后回退步行。
+**步行/飞行至flag 无效？** 需 Navex 或 vnavmesh；跨区需已开对应水晶（未开通会提示"旗标所在区域未开通传送点"）；传送超时 20s；飞行需坐骑就绪，失败 5s 后回退步行。
 
-**ProcessCommand 限制：** 只跑插件注册命令（如 `/vnav`）；`/mount`、`/tp` 无效，故上马与传送走 `UseAction` / `Telepo`。
+**ProcessCommand 限制：** 只跑插件注册命令（如 `/vnav`、`/nx`）；`/mount`、`/tp` 无效，故上马与传送走 `UseAction` / `Telepo`。

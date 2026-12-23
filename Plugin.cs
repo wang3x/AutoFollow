@@ -114,7 +114,7 @@ getDistance: () => _followEngine?.DistanceToTarget ?? float.MaxValue,
             onClearTarget: () => _followEngine?.SetTarget(null),
             onMoveFlag: () => MoveToFlag(fly: false),
             onFlyFlag: () => MoveToFlag(fly: true),
-            onStop: () => _commandManager.ProcessCommand("/vnav stop"),
+            onStop: () => _vnavmesh?.Stop(),
             getTerritory: () => TryGetTerritory(_clientState),
             getKeyState: vk => _keyState.IsVirtualKeyValid(vk) && _keyState[vk],
             // 延迟解析：_ipc 在首帧才建，这里传惰性求值，悬停/点击时才取
@@ -158,7 +158,7 @@ getDistance: () => _followEngine?.DistanceToTarget ?? float.MaxValue,
             },
             onMoveFlag: () => MoveToFlag(fly: false),
             onFlyFlag: () => MoveToFlag(fly: true),
-            onStop: () => _commandManager.ProcessCommand("/vnav stop"));
+            onStop: () => _vnavmesh?.Stop());
 
         _pi.UiBuilder.Draw += DrawUi;
         _pi.UiBuilder.OpenMainUi += () => _miniWindow.IsOpen = !_miniWindow.IsOpen;
@@ -184,7 +184,7 @@ getDistance: () => _followEngine?.DistanceToTarget ?? float.MaxValue,
         // ── 诊断：异步探测运行环境（不阻塞主线程），结果切回主线程输出 ──
         var probeTask = ProbeEnvironmentAsync();   // fire-and-forget，故意不 await（内部自捕获异常）
 
-        _vnavmesh = new VnavmeshFollow(_ipc.Vnavmesh);
+        _vnavmesh = new VnavmeshFollow(_ipc.Vnavmesh, _ipc.Navex);
 
         _followEngine = new FollowEngine(
             _objectTable, _framework,
@@ -667,13 +667,13 @@ return false;
         var zone = _followEngine != null ? (_followEngine.State == FollowState.Combat ? "战斗" : "跟随") : "空闲";
         var loopInfo = _ipc?.GetLoopPluginSummary() ?? "未配置";
         var sprinting = _followEngine?.Sprint.IsSprinting == true ? " [疾跑]" : "";
-        var vnavReady = _vnavmesh?.IsAvailable == true ? "vnavmesh OK" : "vnavmesh 未连接";
+        var pathReady = _vnavmesh?.IsAvailable == true ? $"{_vnavmesh.ProviderName} OK" : "Navex / vnavmesh 均未连接";
 
         Log.Notice("========== 强效跟随 ==========");
         Log.Notice($"状态: {StateName(state)}{sprinting}");
         var distStr = dist > 150f ? "--" : dist < 100f ? $"{dist:F2}" : $"{dist:F1}";
         Log.Notice($"目标: {target}  距离: {distStr}y  区域: {zone}");
-        Log.Notice($"模式: Vnavmesh寻路  {vnavReady}");
+        Log.Notice($"模式: 寻路跟随  {pathReady}");
         Log.Notice($"循环插件: {loopInfo}");
         if (_followConfig.ResetKey != VirtualKey.NO_KEY)
             Log.Notice($"完全初始化热键: {_followConfig.ResetKey}");
@@ -784,8 +784,8 @@ return false;
     /// 前往旗标统一入口。
     /// </summary>
     /// <param name="fly">
-    ///   <c>true</c>  —— 飞行（/vnav flyflag，需要坐骑就绪，轮询等待，5s 超时回退步行）；
-    ///   <c>false</c> —— 步行（先 /vnav moveflag 动起来，再在移动中上坐骑，不等读条）。
+    ///   <c>true</c>  —— 飞行（flyflag，需要坐骑就绪，轮询等待，5s 超时回退步行）；
+    ///   <c>false</c> —— 步行（先 moveflag 动起来，再在移动中上坐骑，不等读条）。
     /// </param>
     /// <remarks>
     /// 同一区域 → 直接开始移动；
@@ -835,13 +835,13 @@ return false;
     /// 开始向旗标移动（不含传送）。
     /// 步行：先 moveflag 动起来，再在移动中触发上坐骑（坐骑读条允许移动，无需等待）；
     /// 飞行：必须先等坐骑就绪才能 flyflag，所以轮询等待、5s 超时回退步行。
-    /// 两者都会先等 NavMesh 就绪 —— 刚进图/刚传送时 NavMesh 尚在重建，
-    /// 此时发的 moveflag/flyflag 会被 vnavmesh 丢弃，表现为"上马了但人不动"。
+    /// 两者都会先等导航数据就绪 —— 刚进图/刚传送时导航数据尚在重建，
+    /// 此时发的 moveflag/flyflag 会被寻路插件丢弃，表现为"上马了但人不动"。
     /// </summary>
     private void BeginFlagMove(bool fly)
     {
         // 等 NavMesh 就绪（同图刚进图也可能还没生成完）
-        if (!_vnavmesh.IsNavReady)
+        if (!_vnavmesh.IsReadyFor(fly))
         {
             _navWaitStart = DateTime.UtcNow;
             _flyVersion++;
@@ -860,7 +860,7 @@ return false;
         {
             if (IsMounted)
             {
-                _commandManager.ProcessCommand("/vnav flyflag");
+                _commandManager.ProcessCommand(_vnavmesh.FlagMoveCommand(true));
                 return;
             }
 
@@ -876,7 +876,7 @@ return false;
         // 步行：先发移动指令，再在移动中上坐骑。
         // 游戏的坐骑读条允许移动，所以不必等坐骑就绪才走 —— 先动起来，随后边跑边读条，
         // 读条完成时角色已经在路上，整体更快，也避免了原地读条期间被怪打断后卡住。
-        _commandManager.ProcessCommand("/vnav moveflag");
+        _commandManager.ProcessCommand(_vnavmesh.FlagMoveCommand(false));
 
         if (IsMounted) return;
 
@@ -889,11 +889,11 @@ return false;
     {
         if (version != _flyVersion) return;
 
-        if (!_vnavmesh.IsNavReady)
+        if (!_vnavmesh.IsReadyFor(fly))
         {
             if ((DateTime.UtcNow - _navWaitStart).TotalSeconds >= 30)
             {
-                Log.Notice("[强效跟随] 寻路数据 30s 未就绪，无法自动移动；请检查 vnavmesh 的 NavMesh 是否已生成");
+                Log.Notice("[强效跟随] 寻路数据 30s 未就绪，无法自动移动；请检查寻路插件（Navex / vnavmesh）的导航数据是否已生成");
                 return;
             }
             var v = version; var f = fly;
@@ -912,12 +912,12 @@ return false;
 
         if (IsMounted)
         {
-            _commandManager.ProcessCommand("/vnav flyflag");
+            _commandManager.ProcessCommand(_vnavmesh.FlagMoveCommand(true));
             return;
         }
         if ((DateTime.UtcNow - _flyMountStart).TotalSeconds >= 5)
         {
-            _commandManager.ProcessCommand("/vnav moveflag");
+            _commandManager.ProcessCommand(_vnavmesh.FlagMoveCommand(false));
             Log.Notice("[强效跟随] 上坐骑失败，已改为步行至旗标");
             return;
         }
@@ -960,7 +960,7 @@ return false;
     }
 
     /// <summary>
-    /// 传送落地后：先等 NavMesh 重建完成（过图后 vnavmesh 有一段时间 Nav.IsReady=false，
+    /// 传送落地后：先等导航数据重建完成（过图后寻路插件有一段时间未就绪，
     /// 此时发的 moveflag/flyflag 会被丢弃，表现为"上马了但人不动"），再开始移动。
     /// </summary>
     private void AfterTeleportArrived(int version, bool fly)
@@ -968,11 +968,11 @@ return false;
         if (version != _flyVersion) return;
 
         // 等 NavMesh 就绪：最多等 30s，每 0.5s 探测一次
-        if (!_vnavmesh.IsNavReady)
+        if (!_vnavmesh.IsReadyFor(fly))
         {
             if ((DateTime.UtcNow - _navWaitStart).TotalSeconds >= 30)
             {
-                Log.Notice("[强效跟随] 已到目标区域但寻路数据 30s 未就绪，无法自动移动；请检查 vnavmesh 的 NavMesh 是否已生成");
+                Log.Notice("[强效跟随] 已到目标区域但寻路数据 30s 未就绪，无法自动移动；请检查寻路插件（Navex / vnavmesh）的导航数据是否已生成");
                 return;
             }
 
@@ -986,7 +986,7 @@ return false;
         if (!fly)
         {
             // 步行：先发移动，再在移动中上坐骑（坐骑读条允许移动，无需等待）
-            _commandManager.ProcessCommand("/vnav moveflag");
+            _commandManager.ProcessCommand(_vnavmesh.FlagMoveCommand(false));
             if (!IsMounted) UseMount();
             Log.Notice("[强效跟随] 已抵达目标区域，开始步行至旗标");
             return;
@@ -995,7 +995,7 @@ return false;
         // 飞行：已上坐骑（传送后可能恢复坐骑状态）→ 直接飞；否则上坐骑并轮询等待
         if (IsMounted)
         {
-            _commandManager.ProcessCommand("/vnav flyflag");
+            _commandManager.ProcessCommand(_vnavmesh.FlagMoveCommand(true));
             Log.Notice("[强效跟随] 已抵达目标区域，开始飞行至旗标");
             return;
         }
